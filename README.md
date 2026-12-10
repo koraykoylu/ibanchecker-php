@@ -124,7 +124,7 @@ if ($result->valid && $result->nationalCheckValid === false) {
 
 ### Bank logo
 
-`$result->bankLogo` and `$bank->bankLogo` are a `BankLogo`, or `null` when no verified logo is held for the bank. It carries the mark the ibanchecker.cash result card shows: a file for light backgrounds, a file for dark backgrounds (the same URL when one file reads on both), whether the dark file needs a light chip behind it, and the format (`svg`, `png` or `webp`). Every logo is checked by hand against the bank's current mark, so not every bank has one yet; the field is empty then. The logos are the banks' trademarks, provided to identify the bank.
+`$result->bankLogo` and `$bank->bankLogo` are a `BankLogo` or `null`. It carries the mark the ibanchecker.cash result card shows: a file for light backgrounds, a file for dark backgrounds (the same URL when one file reads on both), whether the dark file needs a light chip behind it, and the format (`svg`, `png` or `webp`). Logos come with the Basic plan and above: on the Free plan, trial calls included, the field is always `null`. On a paid plan it is `null` when no verified logo is held for the bank (every logo is checked by hand against the bank's current mark, so not every bank has one yet) or when the bank code belongs to an institution other than the BIC's holder. The logos are the banks' trademarks, provided to identify the bank.
 
 ```php
 if ($result->bankLogo !== null) {
