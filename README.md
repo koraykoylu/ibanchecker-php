@@ -51,9 +51,9 @@ If the key's email address has a verified account at [ibanchecker.cash/dashboard
 
 A call outside the key's plan gets HTTP 403 with the error code `PLAN_REQUIRED`. The client has no dedicated class for 403 and throws an `ApiException`: `getStatus()` returns 403, `getErrorCode()` returns `PLAN_REQUIRED`, and `getResponse()` holds the decoded body, including `required_plan` (`basic` or `growth`) and `upgrade_url` (https://ibanchecker.cash/pricing).
 
-`getFormat()` works without a key, limited to 100 requests an hour per IP; beyond that the API answers HTTP 429 with the error code `RATE_LIMIT_EXCEEDED` and the client throws a `RateLimitException`. This hourly limit applies only to format lookups.
+`getFormat()` works without a key. It is limited to 100 requests an hour per IP, with or without one; beyond that the API answers HTTP 429 with the error code `RATE_LIMIT_EXCEEDED` and the client throws a `RateLimitException`. This hourly limit applies only to format lookups.
 
-Past the monthly quota the API answers HTTP 429 with the error code `QUOTA_EXCEEDED`, and the client throws a `RateLimitException`; the response body carries an `upgrade_url`. The quota resets on the 1st of each month (UTC).
+Past the monthly quota the API answers HTTP 429 with the error code `QUOTA_EXCEEDED`, and the client throws a `RateLimitException`; the response body carries an `upgrade_url`. The quota is shared by all keys of the same email address and resets on the 1st of each month (UTC).
 
 `validate()` and `lookupBic()` count one request each. `validateBulk()` counts one request per IBAN sent, and `extract()` one per IBAN found, with at least one per call. A call that costs more than the requests left this month also gets HTTP 429 with `QUOTA_EXCEEDED` (a `RateLimitException`).
 
@@ -135,7 +135,7 @@ if ($result->bankLogo !== null) {
 
 ## Error handling
 
-A malformed IBAN is **not** an exception: `validate()` returns a `ValidationResult` with `valid = false`. Exceptions are raised only for transport, authentication, plan, quota and server-side problems.
+A malformed IBAN is **not** an exception: `validate()` returns a `ValidationResult` with `valid = false`. Exceptions are raised when the API refuses the request (400, an empty IBAN included), the key (401) or the plan (403), when a country code or BIC is not found (404), when a limit is reached (429), and on server-side or transport problems.
 
 ```php
 use IbanChecker\Exception\ApiException;
@@ -148,7 +148,7 @@ try {
 } catch (NotFoundException $e) {
     echo 'No bank for that BIC';
 } catch (RateLimitException $e) {
-    echo 'Limit reached: ', $e->getMessage();   // getErrorCode(): QUOTA_EXCEEDED (RATE_LIMIT_EXCEEDED only on keyless getFormat())
+    echo 'Limit reached: ', $e->getMessage();   // getErrorCode(): QUOTA_EXCEEDED, or RATE_LIMIT_EXCEEDED from getFormat(), with or without a key
 } catch (AuthenticationException $e) {
     echo 'Missing or invalid API key';
 } catch (ApiException $e) {

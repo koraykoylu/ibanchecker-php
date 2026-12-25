@@ -10,8 +10,9 @@ use RuntimeException;
  * Base class for every error this client raises.
  *
  * A malformed IBAN is not an error: validate() returns a result with
- * valid = false. These are raised for transport, authentication, plan, quota
- * and server-side problems only.
+ * valid = false. These are raised for bad requests (HTTP 400, an empty IBAN
+ * included), unknown country codes and BICs (404), and authentication, plan,
+ * quota, rate-limit, server-side and transport problems.
  */
 class IbanCheckerException extends RuntimeException
 {

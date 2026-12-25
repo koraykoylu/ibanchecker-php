@@ -30,7 +30,8 @@ use IbanChecker\Model\ValidationResult;
  * at https://ibanchecker.cash/dashboard can try the methods its plan lacks,
  * at a smaller size. A call outside the key's plan gets 403 with the error
  * code PLAN_REQUIRED, thrown as an ApiException. getFormat() works without a
- * key, limited to 100 requests an hour per IP.
+ * key; it is limited to 100 requests an hour per IP, with or without one. The
+ * monthly quota is shared by all keys of the same email address.
  *
  *     $client = new IbanChecker('YOUR_API_KEY');
  *     $result = $client->validate('DE89 3704 0044 0532 0130 00');
@@ -114,7 +115,8 @@ final class IbanChecker
      * The IBAN format specification for an ISO 3166-1 alpha-2 country code,
      * for example "DE".
      *
-     * Works without a key, limited to 100 requests an hour per IP.
+     * Works without a key. Limited to 100 requests an hour per IP, with or
+     * without one.
      */
     public function getFormat(string $country): FormatSpec
     {
