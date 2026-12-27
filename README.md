@@ -2,7 +2,7 @@
 
 Official PHP client for the [ibanchecker.cash](https://ibanchecker.cash) IBAN validation API.
 
-Validate IBANs across 92 countries, validate up to 100 IBANs per request, extract IBANs from free text, look up country format specifications, and resolve SWIFT/BIC codes. No IBAN data is stored or logged; all validation runs in memory at the edge.
+Validate IBANs across 92 countries, one at a time or up to 10,000 in one request, see what to read before you pay an account, extract IBANs from free text, look up country format specifications, resolve SWIFT/BIC codes, and draw payment QR codes. No IBAN data is stored or logged; all validation runs in memory at the edge.
 
 ## Install
 
@@ -44,10 +44,12 @@ $client = new IbanChecker(getenv('IBANCHECKER_API_KEY') ?: null);
 What a key can call follows its plan:
 
 - A free key covers single IBAN validation (`validate()`), 100 requests a month.
-- `validateBulk()` and `lookupBic()` need the Basic plan or above (Basic, Starter, Growth, Enterprise).
+- `validateBulk()`, `lookupBic()` and `paymentQr()` need the Basic plan or above (Basic, Starter, Growth, Enterprise).
+- One bulk call takes 500 IBANs on Basic, 2,500 on Starter and 10,000 on Growth and Enterprise.
+- `paymentCheck` on a result is filled from the Basic plan, `schemes` from the Starter plan.
 - `extract()` needs the Growth plan or above (Growth, Enterprise).
 
-If the key's email address has a verified account at [ibanchecker.cash/dashboard](https://ibanchecker.cash/dashboard), the key can try the methods its plan lacks: `validateBulk()` with up to 10 IBANs per call, `lookupBic()`, and `extract()` with up to 5,000 characters per call. This applies to any plan without the feature; a Basic key with a verified account can try `extract()`, for example. A trial call over the trial size gets HTTP 400 with the error code `TOO_MANY_IBANS` (bulk) or `TEXT_TOO_LONG` (extraction), and the client throws a `BadRequestException`. The full limits are 100 IBANs per bulk call and 50,000 characters per extraction.
+If the key's email address has a verified account at [ibanchecker.cash/dashboard](https://ibanchecker.cash/dashboard), the key can try the methods its plan lacks: `validateBulk()` with up to 10 IBANs per call, `lookupBic()`, `paymentQr()`, and `extract()` with up to 5,000 characters per call. This applies to any plan without the feature; a Basic key with a verified account can try `extract()`, for example. A call over the size the plan or the trial takes gets HTTP 400 with the error code `TOO_MANY_IBANS` (bulk) or `TEXT_TOO_LONG` (extraction), and the client throws a `BadRequestException`. On a plan that includes it, one extraction takes 50,000 characters.
 
 A call outside the key's plan gets HTTP 403 with the error code `PLAN_REQUIRED`. The client has no dedicated class for 403 and throws an `ApiException`: `getStatus()` returns 403, `getErrorCode()` returns `PLAN_REQUIRED`, and `getResponse()` holds the decoded body, including `required_plan` (`basic` or `growth`) and `upgrade_url` (https://ibanchecker.cash/pricing).
 
@@ -55,17 +57,18 @@ A call outside the key's plan gets HTTP 403 with the error code `PLAN_REQUIRED`.
 
 Past the monthly quota the API answers HTTP 429 with the error code `QUOTA_EXCEEDED`, and the client throws a `RateLimitException`; the response body carries an `upgrade_url`. The quota is shared by all keys of the same email address and resets on the 1st of each month (UTC).
 
-`validate()` and `lookupBic()` count one request each. `validateBulk()` counts one request per IBAN sent, and `extract()` one per IBAN found, with at least one per call. A call that costs more than the requests left this month also gets HTTP 429 with `QUOTA_EXCEEDED` (a `RateLimitException`).
+`validate()`, `lookupBic()` and `paymentQr()` count one request each. `validateBulk()` counts one request per IBAN sent, and `extract()` one per IBAN found, with at least one per call. A call that costs more than the requests left this month also gets HTTP 429 with `QUOTA_EXCEEDED` (a `RateLimitException`).
 
 ## Methods
 
 | Method | Description | API key |
 | --- | --- | --- |
 | `validate(string $iban)` | Validate a single IBAN. Returns a `ValidationResult`. | Required, any plan (including free) |
-| `validateBulk(iterable $ibans)` | Validate up to 100 IBANs (10 on a trial). Returns a `BatchResult`. Counts one request per IBAN. | Required, Basic plan or above |
+| `validateBulk(iterable $ibans, ?string $idempotencyKey = null)` | Validate a list: 500 IBANs on Basic, 2,500 on Starter, 10,000 on Growth and Enterprise (10 on a trial). Returns a `BatchResult`. Counts one request per IBAN. | Required, Basic plan or above |
 | `extract(string $text)` | Find and validate IBANs in free text (up to 50,000 chars; 5,000 on a trial). Returns a `BatchResult`. Counts one request per IBAN found, at least one per call. | Required, Growth plan or above |
 | `getFormat(string $country)` | IBAN format spec for an ISO country code. Returns a `FormatSpec`. | Not needed |
 | `lookupBic(string $bic)` | Resolve an 8 or 11 character BIC. Returns a `BankRecord`. | Required, Basic plan or above |
+| `paymentQr(string $iban, string $name, ...)` | Draw the EPC payment QR code for a SEPA account. Returns the image as a string of bytes. | Required, Basic plan or above |
 
 A key with a verified account can try the methods its plan lacks, as described under [Authentication](#authentication).
 
@@ -84,6 +87,58 @@ foreach ($batch as $result) {      // results come back in input order
     echo $result->iban, ' ', $result->valid ? 'ok' : 'bad', PHP_EOL;
 }
 ```
+
+A call that timed out may still have been charged. Send an idempotency key with it, and the same key with the same list is answered again within 24 hours without using more requests. The key is 16 to 128 visible ASCII characters. The default timeout is 10 seconds; give the client a longer one for a list of thousands.
+
+```php
+$client = new IbanChecker('YOUR_API_KEY', timeout: 60.0);
+$key = bin2hex(random_bytes(16));   // keep it with the list until you have the answer
+$batch = $client->validateBulk($ibans, $key);
+```
+
+### Payment check
+
+`$result->paymentCheck` holds what to read before you pay a valid IBAN: `bankStatus` (`"active"`, `"merged"`, `"closed"`, or `null` when no bank is held for the code), `bankCodeWithdrawn`, and `warnings`. A warning has a `code` (`BANK_MERGED`, `BANK_CLOSED`, `BANK_CODE_WITHDRAWN`, `BANK_NOTICE`, `SORT_CODE_MISMATCH`, `NATIONAL_CHECK_FAILED`), a `message`, and, where one is held, the bank's `successor` and the `source` of the notice.
+
+None of it changes `valid`, and it does not say whether the account exists or whose it is. It comes with the Basic plan and above; below it, on trial calls and on an invalid IBAN it is `null`.
+
+```php
+$result = $client->validate('ES0200750418150200051332');
+foreach ($result->paymentCheck?->warnings ?? [] as $warning) {
+    echo $warning->code, ' ', $warning->message, PHP_EOL;       // BANK_MERGED Banco Popular was absorbed by ...
+    echo $warning->successor, ' ', $warning->source, PHP_EOL;   // Banco Santander https://www.santander.com/...
+}
+```
+
+### Payment schemes
+
+`$result->schemes` tells whether the bank takes part in SEPA Credit Transfer (`sct`), SEPA Instant (`sctInst`), the two direct debit schemes (`sddCore`, `sddB2b`) and Verification of Payee (`vop`), as the EPC registers stand on the day of the call. Each is `true`, `false` or `null` when it is not known; all five are `null` for a bank that has closed or merged.
+
+It comes with the Starter plan and above; below it, on trial calls and when the bank is not in the directory it is `null`. `lookupBic()` returns the same `schemes` from the Basic plan.
+
+```php
+if ($result->schemes?->sctInst) {
+    echo 'The bank takes instant payments';
+}
+```
+
+### Payment QR code
+
+`paymentQr()` draws the EPC payment QR code, also called GiroCode, that banking apps read to fill in a SEPA transfer. It returns the image itself, an SVG or a PNG.
+
+```php
+$png = $client->paymentQr(
+    'DE89370400440532013000',
+    'Example GmbH',                  // the beneficiary
+    amount: '49.90',                 // euros
+    reference: 'Invoice 2026-118',
+    format: 'png',                   // 'svg' by default
+    size: 512                        // pixels, 128 to 2048
+);
+file_put_contents('invoice.png', $png);
+```
+
+A code carries `reference` (free text) or `structuredReference` (ISO 11649, `RF...`), not both. `bic`, `purpose` and `info` are optional. A field that cannot go into the code throws a `BadRequestException` with the error code `INVALID_QR_FIELD` and its name in `getResponse()['field']`, and uses no request. Nothing is stored.
 
 ### Extract from text
 

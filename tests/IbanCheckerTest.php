@@ -253,4 +253,145 @@ final class IbanCheckerTest extends TestCase
         $missing = (new IbanChecker(null, IbanChecker::DEFAULT_BASE_URL, 10.0, new FakeTransport(200, ['valid' => true, 'iban' => 'X'])))->validate('X');
         $this->assertNull($missing->bankLogo);
     }
+
+    private const MERGED = [
+        'valid' => true,
+        'iban' => 'ES0200750418150200051332',
+        'payment_check' => [
+            'bank_status' => 'merged',
+            'bank_code_withdrawn' => false,
+            'warnings' => [[
+                'code' => 'BANK_MERGED',
+                'message' => 'Banco Popular was absorbed by Banco Santander.',
+                'successor' => 'Banco Santander',
+                'source' => 'https://www.santander.com/',
+            ]],
+        ],
+        'schemes' => ['sct' => null, 'sct_inst' => null, 'sdd_core' => null, 'sdd_b2b' => null, 'vop' => null],
+    ];
+
+    private static function client(Transport $transport): IbanChecker
+    {
+        return new IbanChecker(null, IbanChecker::DEFAULT_BASE_URL, 10.0, $transport);
+    }
+
+    public function testPaymentCheckAndSchemesAreMapped(): void
+    {
+        $result = self::client(new FakeTransport(200, self::MERGED))->validate('ES02');
+        $this->assertSame('merged', $result->paymentCheck?->bankStatus);
+        $this->assertFalse($result->paymentCheck->bankCodeWithdrawn);
+        $this->assertCount(1, $result->paymentCheck->warnings);
+        $this->assertSame('BANK_MERGED', $result->paymentCheck->warnings[0]->code);
+        $this->assertSame('Banco Santander', $result->paymentCheck->warnings[0]->successor);
+        $this->assertSame('https://www.santander.com/', $result->paymentCheck->warnings[0]->source);
+        $this->assertNotNull($result->schemes);
+        $this->assertNull($result->schemes->sct);
+
+        $body = ['valid' => true, 'iban' => 'X', 'schemes' => ['sct' => true, 'sct_inst' => false]];
+        $schemes = self::client(new FakeTransport(200, $body))->validate('X')->schemes;
+        $this->assertTrue($schemes?->sct);
+        $this->assertFalse($schemes->sctInst);
+        $this->assertNull($schemes->vop);
+    }
+
+    public function testPaymentFieldsAreNullBelowTheirPlan(): void
+    {
+        foreach ([[], ['payment_check' => null, 'schemes' => null]] as $extra) {
+            $result = self::client(new FakeTransport(200, ['valid' => true, 'iban' => 'X'] + $extra))->validate('X');
+            $this->assertNull($result->paymentCheck);
+            $this->assertNull($result->schemes);
+        }
+    }
+
+    public function testBulkSendsAnIdempotencyKeyOnlyWhenGiven(): void
+    {
+        $transport = new FakeTransport(200, ['count' => 1, 'valid_count' => 1, 'invalid_count' => 0, 'results' => [self::MERGED]]);
+        $client = self::client($transport);
+        $batch = $client->validateBulk(['ES02'], '0f8fad5b-d9cb-469f-a165-70867728950e');
+        $this->assertSame('0f8fad5b-d9cb-469f-a165-70867728950e', $transport->calls[0]['headers']['Idempotency-Key']);
+        $this->assertSame('application/json', $transport->calls[0]['headers']['Accept']);
+        $this->assertSame('BANK_MERGED', $batch->results[0]->paymentCheck?->warnings[0]->code);
+
+        $client->validateBulk(['ES02']);
+        $this->assertArrayNotHasKey('Idempotency-Key', $transport->calls[1]['headers']);
+    }
+
+    public function testPaymentQrReturnsTheImageUntouched(): void
+    {
+        $transport = new class implements Transport {
+            /** @var array<string, mixed> */
+            public array $sent = [];
+
+            public function send(string $method, string $url, array $headers, ?string $body): array
+            {
+                $this->sent = ['method' => $method, 'url' => $url, 'body' => json_decode((string) $body, true)];
+
+                return ['status' => 200, 'body' => "\x89PNG\r\n\x1a\n\x00\xff"];
+            }
+        };
+
+        $image = self::client($transport)->paymentQr(
+            'DE89370400440532013000',
+            'Example GmbH',
+            amount: '49.90',
+            structuredReference: 'RF18539007547034',
+            format: 'png'
+        );
+
+        $this->assertSame("\x89PNG\r\n\x1a\n\x00\xff", $image);
+        $this->assertSame('POST', $transport->sent['method']);
+        $this->assertSame(IbanChecker::DEFAULT_BASE_URL . '/qr', $transport->sent['url']);
+        $this->assertSame([
+            'iban' => 'DE89370400440532013000',
+            'name' => 'Example GmbH',
+            'amount' => '49.90',
+            'structured_reference' => 'RF18539007547034',
+            'format' => 'png',
+            'size' => 512,
+        ], $transport->sent['body']);
+    }
+
+    public function testARefusedQrFieldIsNamed(): void
+    {
+        $transport = new FakeTransport(400, ['error' => 'Too large.', 'error_code' => 'INVALID_QR_FIELD', 'field' => 'amount']);
+        try {
+            self::client($transport)->paymentQr('DE89370400440532013000', 'Example GmbH', 1000000000000);
+            $this->fail('No exception');
+        } catch (BadRequestException $e) {
+            $this->assertSame('INVALID_QR_FIELD', $e->getErrorCode());
+            $this->assertSame('amount', $e->getResponse()['field'] ?? null);
+        }
+    }
+
+    public function testLookupBicMapsTheRegisterFields(): void
+    {
+        $bank = self::client(new FakeTransport(200, [
+            'bic' => 'HYVEDEMM',
+            'address' => 'Arabellastraße 12',
+            'postal_code' => '81925',
+            'schemes' => ['sct' => true, 'sct_inst' => true, 'sdd_core' => true, 'sdd_b2b' => true, 'vop' => true],
+            'lei' => '2ZCNRR8UK83OBTEK2170',
+            'lei_lapsed_since' => null,
+            'registered_office' => [
+                'address' => 'Arabellastr. 12, 81925 München',
+                'postal_code' => '81925',
+                'city' => 'München',
+                'country_code' => 'DE',
+                'source' => 'gleif',
+            ],
+            'parent_company' => [
+                'name' => 'UniCredit S.p.A.',
+                'legal_name' => null,
+                'country_code' => 'IT',
+                'country_name' => 'Italy',
+                'lei' => '549300TRUWO2CD2G5692',
+            ],
+        ]))->lookupBic('HYVEDEMM');
+        $this->assertTrue($bank->schemes?->vop);
+        $this->assertSame('81925', $bank->postalCode);
+        $this->assertSame('München', $bank->registeredOffice?->city);
+        $this->assertSame('UniCredit S.p.A.', $bank->parentCompany?->name);
+        $this->assertNull($bank->parentCompany->legalName);
+        $this->assertNull($bank->leiLapsedSince);
+    }
 }

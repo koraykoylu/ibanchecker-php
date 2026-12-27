@@ -21,6 +21,19 @@ final class BankRecord
     public ?bool $sepa = null;
     public ?string $type = null;
     public ?string $status = null;
+    public ?string $address = null;
+    public ?string $postalCode = null;
+    public ?SchemeParticipation $schemes = null;
+
+    /** The Legal Entity Identifier GLEIF maps to the BIC. */
+    public ?string $lei = null;
+
+    /** The date a lapsed LEI registration fell due, as YYYY-MM-DD. */
+    public ?string $leiLapsedSince = null;
+    public ?RegisteredOffice $registeredOffice = null;
+
+    /** Null when no parent is held, which does not mean the bank is independent. */
+    public ?ParentCompany $parentCompany = null;
 
     /** @var array<string, mixed> */
     public array $raw = [];
@@ -34,6 +47,9 @@ final class BankRecord
         $self->raw = $data;
         $self->bankLogo = BankLogo::fromValue($data['bank_logo'] ?? null);
         $self->sepa = isset($data['sepa']) ? (bool) $data['sepa'] : null;
+        $self->schemes = SchemeParticipation::fromValue($data['schemes'] ?? null);
+        $self->registeredOffice = RegisteredOffice::fromValue($data['registered_office'] ?? null);
+        $self->parentCompany = ParentCompany::fromValue($data['parent_company'] ?? null);
 
         $strings = [
             'bic' => 'bic',
@@ -47,6 +63,10 @@ final class BankRecord
             'country_name' => 'countryName',
             'type' => 'type',
             'status' => 'status',
+            'address' => 'address',
+            'postal_code' => 'postalCode',
+            'lei' => 'lei',
+            'lei_lapsed_since' => 'leiLapsedSince',
         ];
         foreach ($strings as $key => $property) {
             if (isset($data[$key]) && is_scalar($data[$key])) {

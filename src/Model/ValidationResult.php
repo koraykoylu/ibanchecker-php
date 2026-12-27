@@ -44,6 +44,18 @@ final class ValidationResult
      */
     public ?bool $nationalCheckValid = null;
 
+    /**
+     * What to read before paying the account. Basic plan and above; null below
+     * it, on trial calls and on an invalid IBAN.
+     */
+    public ?PaymentCheck $paymentCheck = null;
+
+    /**
+     * Starter plan and above; null below it, on trial calls, on an invalid IBAN
+     * and when the bank is not in the directory.
+     */
+    public ?SchemeParticipation $schemes = null;
+
     /** @var array<string, mixed> The untouched response body. */
     public array $raw = [];
 
@@ -61,6 +73,8 @@ final class ValidationResult
         $self->nationalCheckValid = isset($data['national_check_valid'])
             ? (bool) $data['national_check_valid']
             : null;
+        $self->paymentCheck = PaymentCheck::fromValue($data['payment_check'] ?? null);
+        $self->schemes = SchemeParticipation::fromValue($data['schemes'] ?? null);
 
         $strings = [
             'formatted' => 'formatted',
